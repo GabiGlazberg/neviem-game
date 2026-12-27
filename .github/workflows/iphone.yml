@@ -1,0 +1,52 @@
+name: iPhone
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release to build (empty means the newest)
+        required: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
+      TEAM: ${{ secrets.APPLE_TEAM_ID }}
+      ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+    steps:
+      - name: Get the Xcode project
+        run: |
+          [ -n "$RELEASE" ] || RELEASE=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p 'Neviem-iphone-xcode.zip'
+          unzip -q Neviem-iphone-xcode.zip -d app
+          plist=$(find app -name '*-Info.plist' -maxdepth 3 | head -1)
+          /usr/libexec/PlistBuddy -c 'Add :ITSAppUsesNonExemptEncryption bool false' "$plist" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" "$plist"
+          echo "PROJECT=$(find app -name '*.xcodeproj' -maxdepth 2 | head -1)" >> "$GITHUB_ENV"
+          xcodebuild -version
+      - name: Check that it builds
+        if: env.TEAM == ''
+        run: |
+          xcodebuild -project "$PROJECT" -scheme Neviem -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SYMROOT="$PWD/out" build | tail -40
+          find out -name '*.app' -maxdepth 3 | grep .
+      - name: Build, sign and send to TestFlight
+        if: env.TEAM != ''
+        env:
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/key.p8"; printf '%s\n' "$KEY_P8" > "$key"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          xcodebuild -project "$PROJECT" -scheme Neviem -configuration Release -destination 'generic/platform=iOS' -archivePath out/Neviem.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' PROVISIONING_PROFILE_SPECIFIER= "${auth[@]}" archive | tail -40
+          cat > export.plist <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string>
+          <key>signingStyle</key><string>automatic</string><key>teamID</key><string>$TEAM</string></dict></plist>
+          P
+          xcodebuild -exportArchive -archivePath out/Neviem.xcarchive -exportOptionsPlist export.plist -exportPath out/ipa "${auth[@]}" | tail -40
+          rm -f "$key"
