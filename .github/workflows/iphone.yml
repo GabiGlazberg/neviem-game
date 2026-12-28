@@ -49,8 +49,9 @@ jobs:
         run: |
           key="$RUNNER_TEMP/key.p8"; printf '%s\n' "$KEY_P8" > "$key"
           auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          # A development signature needs a registered iPhone, so the store signature is only given at the export.
           xcodebuild -project "$PROJECT" -scheme Neviem -configuration Release -destination 'generic/platform=iOS' -archivePath out/Neviem.xcarchive \
-            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY='Apple Development' PROVISIONING_PROFILE_SPECIFIER= "${auth[@]}" archive | tail -40
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive | tail -40
           cat > export.plist <<P
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>upload</string>
