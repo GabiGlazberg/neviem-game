@@ -5,11 +5,19 @@ on:
       release:
         description: Release to build (empty means the newest)
         required: false
+      mac:
+        description: Kind of Mac (GitHub sometimes has none of one kind free)
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash # stops when xcodebuild fails, also before a pipe
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
